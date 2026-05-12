@@ -4,7 +4,9 @@ This is an Automated App Deployer and as the name suggests, it takes a plain Eng
 
 The entire thing runs on FastAPI and handles everything in the background so the response comes back instantly while the actual work happens behind the scenes. One more thing, once the app is built, you can use `round = 2` to improvise or make corrections on the previously built app.
 
-    It can build anything from a captcha solver to a markdown previewer to a decently complex game app (basically whatever GitHub Pages can handle, so anything that's purely client-side).
+![demo.GIF](./demo.gif)
+
+`It can build most of the things from a captcha solver to a markdown previewer to a decently complex game app (basically whatever GitHub Pages can handle, so anything that's purely client-side).`
 
 ## working:
 
