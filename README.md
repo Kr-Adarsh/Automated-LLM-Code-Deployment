@@ -1,4 +1,4 @@
-# Automated LLM Code Deployment
+# PromptDeploy
 
 This is an Automated App Deployer and as the name suggests, it takes a plain English description of what you want built, hands it off to Google Gemini, and deploys the generated application live on GitHub Pages. You send a POST request with your prompt, and a few seconds later there's a working website sitting on a fresh GitHub repo with Pages enabled. No manual steps, no copy-pasting code, no fiddling with git commands.
 
@@ -69,8 +69,8 @@ The entire thing runs on FastAPI and handles everything in the background so the
 ### 1. Clone and install
 
 ```bash
-git clone https://github.com/Kr-Adarsh/Automated-LLM-Code-Deployment.git
-cd Automated-LLM-Code-Deployment
+git clone https://github.com/Kr-Adarsh/PromptDeploy.git
+cd PromptDeploy
 pip install -r requirements.txt
 ```
 

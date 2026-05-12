@@ -229,7 +229,7 @@ The README must include these sections in this order:
 9. ## License
    - State "*This project is licensed under the MIT License*"
    
-10. > Note: Generated and automatically deployed using <a href="https://github.com/Kr-Adarsh/Automated-LLM-Code-Deployment/">Kr-Adarsh/Automated-LLM-Code-Deployment</a>.
+10. > Note: Generated and automatically deployed using <a href="https://github.com/Kr-Adarsh/PromptDeploy/">Kr-Adarsh/PromptDeploy</a>.
 
 FORMATTING REQUIREMENTS:
 - Use proper markdown formatting
