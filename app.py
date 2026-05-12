@@ -5,27 +5,23 @@ Receives task requests, generates code with LLM, deploys to GitHub, notifies eva
 
 from fastapi import FastAPI, HTTPException, BackgroundTasks
 from pydantic import BaseModel
-from typing import List, Dict, Optional
+from typing import List, Optional
 import os
 from dotenv import load_dotenv
 import logging
 
-# Import our custom modules
 from llm_generator import generate_app_code, generate_readme
 from github_deployer import deploy_to_github
 from notifier import notify_evaluation_api
 
-# Load environment variables
 load_dotenv()
 
-# Setup logging
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-# Initialize FastAPI app
 app = FastAPI(title="LLM Code Deployment API")
 
-# Pydantic models for request validation
+# Request validation schemas
 class Attachment(BaseModel):
     name: str
     url: str  # data URI format
@@ -48,35 +44,35 @@ class TaskResponse(BaseModel):
 # Background task processor
 async def process_task(request: TaskRequest):
     """
-    Background task to process the entire workflow:
-    1. Generate code with LLM
-    2. Deploy to GitHub
-    3. Notify evaluation API
+    Orchestrates the entire generation, deployment, and notification lifecycle.
+    Runs silently in the background while the user thinks we're just really fast.
     """
     try:
         logger.info(f"Processing task: {request.task}, Round: {request.round}")
         
-        # Step 1: Generate HTML code and README using LLM
         logger.info("Generating code with LLM...")
-        html_content = generate_app_code(
+        code_files = generate_app_code(
             brief=request.brief,
             checks=request.checks,
             attachments=request.attachments
         )
         
+        github_username = os.getenv("GITHUB_USERNAME", "username")
+        expected_pages_url = f"https://{github_username}.github.io/{request.task}/"
+        
         readme_content = generate_readme(
             task_name=request.task,
             brief=request.brief,
-            checks=request.checks
+            checks=request.checks,
+            pages_url=expected_pages_url
         )
         
         logger.info("✓ Code generation complete")
         
-        # Step 2: Deploy to GitHub
         logger.info("Deploying to GitHub...")
         repo_url, commit_sha, pages_url = deploy_to_github(
             task_name=request.task,
-            html_content=html_content,
+            code_files=code_files,
             readme_content=readme_content,
             round_num=request.round
         )
@@ -84,7 +80,6 @@ async def process_task(request: TaskRequest):
         logger.info(f"✓ Deployed to GitHub: {repo_url}")
         logger.info(f"✓ Pages URL: {pages_url}")
         
-        # Step 3: Notify evaluation API
         logger.info("Notifying evaluation API...")
         success = notify_evaluation_api(
             evaluation_url=request.evaluation_url,
@@ -120,32 +115,21 @@ async def root():
 @app.post("/build", response_model=TaskResponse)
 async def build_app(request: TaskRequest, background_tasks: BackgroundTasks):
     """
-    Main endpoint that receives task requests and processes them
-    
-    Flow:
-    1. Verify secret
-    2. Return HTTP 200 immediately
-    3. Process task in background
+    Ingests the build request, authenticates it, and tosses it to the background queue.
     """
-    
-    # CRITICAL: Verify secret
-    expected_secret = os.getenv("MY_SECRET")
-    if request.secret != expected_secret:
+    if request.secret != os.getenv("MY_SECRET"):
         logger.warning(f"Invalid secret attempt for task: {request.task}")
         raise HTTPException(status_code=401, detail="Invalid secret")
     
     logger.info(f"✓ Secret verified for task: {request.task}")
     
-    # Add background task to process asynchronously
     background_tasks.add_task(process_task, request)
     
-    # Return HTTP 200 immediately (as required)
     return TaskResponse(
         status="accepted",
         message=f"Task {request.task} accepted and processing in background"
     )
 
-# Run with: uvicorn main:app --reload --port 8000
 if __name__ == "__main__":
     import uvicorn
     uvicorn.run(app, host="0.0.0.0", port=8000)

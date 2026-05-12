@@ -51,9 +51,9 @@ def decode_attachment(attachment_data) -> tuple[str, str]:
         return getattr(attachment_data, "name", ""), ""
 
 
-def generate_app_code(brief: str, checks: List[str], attachments: List[dict]) -> str:
+def generate_app_code(brief: str, checks: List[str], attachments: List[dict]) -> dict:
     """
-    Generate complete HTML application code using Gemini
+    Generate complete HTML/CSS/JS application code using Gemini
     
     Args:
         brief: Natural language description of what the app should do
@@ -61,7 +61,7 @@ def generate_app_code(brief: str, checks: List[str], attachments: List[dict]) ->
         attachments: List of attached files (data URIs)
     
     Returns:
-        Complete HTML code as string
+        Dictionary containing 'html', 'css', and 'js' code strings
     """
     
     # Process attachments
@@ -71,11 +71,12 @@ def generate_app_code(brief: str, checks: List[str], attachments: List[dict]) ->
         for att in attachments:
             name, content = decode_attachment(att)
             attachment_context += f"- {name}\n"
-            if content and len(content) < 500:  # Include small files in prompt
+            if content and len(content) < 500:
                 attachment_context += f"  Content preview: {content[:200]}...\n"
     
     # Construct prompt
-    prompt = f"""Generate a complete, self-contained HTML file for this application:
+    prompt = f"""Generate a complete web application based on the requirements.
+You MUST output a valid JSON object containing exactly three keys: 'html', 'css', and 'js'.
 
 REQUIREMENTS:
 {brief}
@@ -86,21 +87,20 @@ EVALUATION CRITERIA (must satisfy ALL of these):
 {attachment_context}
 
 TECHNICAL CONSTRAINTS:
-- Single HTML file with inline CSS and JavaScript
-- Use CDN for external libraries (Bootstrap 5, marked.js, highlight.js, etc.)
-- All functionality must work when file is opened directly in browser
-- Use exact HTML element IDs mentioned in evaluation criteria
-- Make it professional and functional
-- Include error handling in JavaScript
-- Make it mobile-responsive
-- Ensure all checks can pass
+- Use Vanilla HTML, CSS, and JavaScript. NO build steps, NO Node.js, NO React/Vue build systems.
+- If external libraries are necessary, load them via CDN in the HTML.
+- For images/assets, use placeholder APIs (e.g., placehold.co) or FontAwesome via CDN. DO NOT reference local image or audio files as they do not exist.
+- Adapt your technology choice to the task: Use standard DOM elements for standard UIs. ONLY use HTML5 Canvas if the task explicitly requires complex rendering (like physics simulations or action games).
+- Link the CSS and JS files in the HTML. Assume the CSS is named 'style.css' and the JS is named 'script.js' and both are in the same directory as 'index.html'. (e.g., <link rel="stylesheet" href="style.css"> and <script src="script.js"></script>)
+- Use exact HTML element IDs mentioned in evaluation criteria.
+- Make it professional, functional, and mobile-responsive.
 
 OUTPUT INSTRUCTIONS:
-- Return ONLY the complete HTML code
-- NO markdown code fences (```
-- NO explanations or comments outside the code
-- Start directly with <!DOCTYPE html>
-- End with </html>
+- Return ONLY a valid JSON object.
+- The JSON object must have exactly these keys: "html", "css", "js".
+- The value for "html" should be the complete index.html code starting with <!DOCTYPE html>.
+- The value for "css" should be the complete style.css code.
+- The value for "js" should be the complete script.js code.
 """
 
     try:
@@ -115,62 +115,68 @@ OUTPUT INSTRUCTIONS:
             )
         )
         
-        generated_code = response.text.strip()
+        generated_json_str = response.text.strip()
         
-        # Remove markdown code fences if Gemini added them
-        if generated_code.startswith("```"):
-            lines = generated_code.split("\n")
-            # Remove first line (``````)
-            lines = lines[1:]
-            # Remove last line (```
+        # Strip markdown fences if the LLM gets a bit too enthusiastic
+        if generated_json_str.startswith("```"):
+            lines = generated_json_str.split("\n")
+            if lines[0].startswith("```"):
+                lines = lines[1:]
             if lines and lines[-1].strip() == "```":
                 lines = lines[:-1]
-            generated_code = "\n".join(lines)
+            generated_json_str = "\n".join(lines).strip()
+            
+        logger.info(f"✓ Generated {len(generated_json_str)} characters of JSON")
         
-        logger.info(f"✓ Generated {len(generated_code)} characters of code")
-        
-        # Validate it's actually HTML
-        if not generated_code.strip().startswith("<!DOCTYPE html>"):
-            logger.warning("Generated code doesn't start with <!DOCTYPE html>, fixing...")
-            if "<html" in generated_code:
-                # Extract HTML part
-                start_idx = generated_code.find("<!DOCTYPE html>")
-                if start_idx == -1:
-                    start_idx = generated_code.find("<html")
-                generated_code = generated_code[start_idx:]
-        
-        return generated_code
+        import json
+        try:
+            code_files = json.loads(generated_json_str)
+            
+            # Ensure keys exist
+            if 'html' not in code_files: code_files['html'] = '<!DOCTYPE html><html><head><title>App</title></head><body></body></html>'
+            if 'css' not in code_files: code_files['css'] = ''
+            if 'js' not in code_files: code_files['js'] = ''
+            
+            return code_files
+        except json.JSONDecodeError as e:
+            logger.error(f"Failed to parse JSON from Gemini: {e}")
+            raise Exception("LLM returned invalid JSON")
         
     except Exception as e:
-        logger.error(f"Error generating code with Gemini: {e}")
-        # Fallback: Return basic HTML
-        return f"""<!DOCTYPE html>
+        logger.error(f"Error generating code with Gemini: {e} - Deploying graceful crash template because LLMs aren't perfect.")
+        return {
+            "html": f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Application</title>
+    <title>Application Error</title>
     <link href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/css/bootstrap.min.css" rel="stylesheet">
+    <link href="style.css" rel="stylesheet">
 </head>
 <body>
     <div class="container mt-5">
-        <div class="alert alert-info">
-            <h1>Application</h1>
+        <div class="alert alert-danger">
+            <h1>Application Error</h1>
             <p><strong>Task:</strong> {brief}</p>
+            <p>The LLM generation encountered an error or failed to produce valid JSON code. (Hey, nobody's perfect!)</p>
             <div class="mt-3">
                 <h5>Evaluation Criteria:</h5>
                 <ul>
                     {''.join(f'<li>{check}</li>' for check in checks)}
                 </ul>
             </div>
-            <p class="text-warning mt-3">Note: This is a fallback template. LLM generation encountered an error.</p>
         </div>
     </div>
     <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.0/dist/js/bootstrap.bundle.min.js"></script>
+    <script src="script.js"></script>
 </body>
-</html>"""
+</html>""",
+            "css": "body { background-color: #f8f9fa; }",
+            "js": "console.log('Application loaded with fallback template.');"
+        }
 
-def generate_readme(task_name: str, brief: str, checks: List[str]) -> str:
+def generate_readme(task_name: str, brief: str, checks: List[str], pages_url: str = "") -> str:
     """
     Generate professional README.md content using Gemini
     
@@ -178,6 +184,7 @@ def generate_readme(task_name: str, brief: str, checks: List[str]) -> str:
         task_name: Unique task identifier
         brief: Task description
         checks: Evaluation criteria
+        pages_url: GitHub Pages deployment URL
     
     Returns:
         Complete README.md content as string
@@ -196,6 +203,7 @@ The README must include these sections in this order:
 1. # Project Title (use the task name as heading)
 2. ## Summary 
    - Brief overview of what the application does (2-3 sentences)
+   - Add this exact line: Project Deployed at: {pages_url}
    
 3. ## Features
    - List the key features of the application
@@ -219,7 +227,9 @@ The README must include these sections in this order:
    - List all the evaluation criteria this app satisfies
    
 9. ## License
-   - State "This project is licensed under the MIT License - see the LICENSE file for details"
+   - State "*This project is licensed under the MIT License*"
+   
+10. > Note: Generated and automatically deployed using <a href="https://github.com/Kr-Adarsh/Automated-LLM-Code-Deployment/">Kr-Adarsh/Automated-LLM-Code-Deployment</a>.
 
 FORMATTING REQUIREMENTS:
 - Use proper markdown formatting
@@ -258,6 +268,8 @@ OUTPUT INSTRUCTIONS:
 
 ## Summary
 {brief}
+
+Project Deployed at: {pages_url}
 
 This is a web-based application built with HTML, CSS, and JavaScript to fulfill the specified requirements.
 
