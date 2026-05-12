@@ -5,7 +5,7 @@ GitHub repository automation
 Creates/updates repositories, deploys to GitHub Pages
 """
 
-from github import Github, Auth, GithubException
+from github import Github, Auth, GithubException, InputGitTreeElement
 import os
 import time
 import logging
@@ -41,13 +41,14 @@ def enable_github_pages(repo_full_name, branch="main"):
         logger.warning(f"Failed to enable GitHub Pages: {response.status_code} {response.text}")
 
 
-def deploy_to_github(task_name: str, html_content: str, readme_content: str, round_num: int = 1) -> tuple[str, str, str]:
+def deploy_to_github(task_name: str, code_files: dict, readme_content: str, round_num: int = 1) -> tuple[str, str, str]:
     """
     Complete GitHub deployment workflow
     
     Args:
         task_name: Unique task identifier (used as repo name)
-        html_content: HTML code to deploy
+        code_files: Dictionary containing 'html', 'css', and 'js' contents
+
         readme_content: README markdown content
         round_num: 1 for initial creation, 2 for updates
     
@@ -61,99 +62,73 @@ def deploy_to_github(task_name: str, html_content: str, readme_content: str, rou
     
     try:
         user = g.get_user()
-        repo_name = f"{task_name}"  # Use task name directly
+        repo_name = f"{task_name}"
         
         logger.info(f"GitHub user: {user.login}")
         logger.info(f"Target repo: {repo_name}")
         
         if round_num == 1:
-            # ROUND 1: Create new repository
             logger.info("Creating new repository...")
             
             repo = user.create_repo(
                 name=repo_name,
                 private=False,
                 auto_init=True,
-                license_template="mit",  # Automatically adds MIT LICENSE
+                license_template="mit",
                 description=f"LLM-generated application for task {task_name}"
             )
             
             logger.info(f"✓ Repository created: {repo.html_url}")
+            time.sleep(4)
+        else:
+            logger.info("Updating existing repository...")
+            repo = user.get_repo(repo_name)
+            logger.info(f"✓ Found repository: {repo.html_url}")
+
+        # Atomic commit for all files
+        logger.info("Preparing atomic commit for all generated files...")
+        
+        # Get default branch reference
+        try:
+            ref = repo.get_git_ref("heads/main")
+            branch_name = "main"
+        except GithubException:
+            ref = repo.get_git_ref("heads/master")
+            branch_name = "master"
             
-            # Wait for repo to initialize
-            time.sleep(3)
+        base_tree = repo.get_git_tree(ref.object.sha)
+        
+        elements = []
+        # Add generated code files
+        for filename, content in [("index.html", code_files.get('html', '')), 
+                                  ("style.css", code_files.get('css', '')), 
+                                  ("script.js", code_files.get('js', ''))]:
+            if content.strip():
+                element = InputGitTreeElement(filename, '100644', 'blob', content=content)
+                elements.append(element)
+                
+        # Add README
+        if readme_content.strip():
+            elements.append(InputGitTreeElement("README.md", '100644', 'blob', content=readme_content))
             
-            # Add index.html (safe to create)
-            html_result = repo.create_file(
-                path="index.html",
-                message="Initial commit - Add application",
-                content=html_content
-            )
-            commit_sha = html_result['commit'].sha
-            logger.info("✓ Added index.html")
-            
-            # Check if README.md exists (likely created by auto_init=True)
+        # Create tree, commit, and update branch
+        tree = repo.create_git_tree(elements, base_tree)
+        parent = repo.get_git_commit(ref.object.sha)
+        commit = repo.create_git_commit(f"Round {round_num} - Deploy Application", tree, [parent])
+        ref.edit(commit.sha)
+        commit_sha = commit.sha
+        logger.info(f"✓ Atomic commit completed (SHA: {commit_sha})")
+        
+        # Enable GitHub Pages if round 1
+        if round_num == 1:
             try:
-                existing_readme = repo.get_contents("README.md")
-                # If exists, update it
-                repo.update_file(
-                    path="README.md",
-                    message="Update README documentation",
-                    content=readme_content,
-                    sha=existing_readme.sha
-                )
-                logger.info("✓ Updated README.md")
-            except GithubException as e:
-                if e.status == 404:
-                    # README.md doesn't exist, create it
-                    repo.create_file(
-                        path="README.md",
-                        message="Add README documentation",
-                        content=readme_content
-                    )
-                    logger.info("✓ Added README.md")
-                else:
-                    logger.error(f"README.md handling error: {e}")
-            
-            # Enable GitHub Pages
-            try:
-                enable_github_pages(repo.full_name, branch="main")
-                # logger.info("✓ GitHub Pages enabled") #is covered in the function
+                enable_github_pages(repo.full_name, branch=branch_name)
             except GithubException as e:
                 if e.status == 409:
                     logger.info("Pages already enabled")
                 else:
                     logger.warning(f"Pages enabling: {e}")
-            
-        else:
-            # ROUND 2: Update existing repository
-            logger.info("Updating existing repository...")
-            
-            repo = user.get_repo(repo_name)
-            logger.info(f"✓ Found repository: {repo.html_url}")
-            
-            # Update index.html
-            html_file = repo.get_contents("index.html")
-            html_result = repo.update_file(
-                path=html_file.path,
-                message=f"Round {round_num} - Update application",
-                content=html_content,
-                sha=html_file.sha
-            )
-            commit_sha = html_result['commit'].sha
-            logger.info("✓ Updated index.html")
-            
-            # Update README.md
-            readme_file = repo.get_contents("README.md")
-            repo.update_file(
-                path=readme_file.path,
-                message=f"Round {round_num} - Update README",
-                content=readme_content,
-                sha=readme_file.sha
-            )
-            logger.info("✓ Updated README.md")
         
-        # Construct URLs
         repo_url = repo.html_url
         pages_url = f"https://{user.login}.github.io/{repo_name}/"
         
@@ -161,7 +136,7 @@ def deploy_to_github(task_name: str, html_content: str, readme_content: str, rou
         logger.info(f"  Repository: {repo_url}")
         logger.info(f"  Commit SHA: {commit_sha}")
         logger.info(f"  Pages URL: {pages_url}")
-        logger.info(f"  ⚠️  Pages may take 2-5 minutes to be live")
+        logger.info(f"  Note: Pages may take 2-5 minutes to be live (GitHub Actions are taking a coffee break)")
         
         g.close()
         return repo_url, commit_sha, pages_url
