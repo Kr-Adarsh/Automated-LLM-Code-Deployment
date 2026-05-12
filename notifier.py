@@ -53,7 +53,7 @@ def notify_evaluation_api(
         "Content-Type": "application/json"
     }
     
-    # Exponential backoff: 1, 2, 4, 8, 16 seconds
+    # Exponential backoff (1, 2, 4, 8, 16 seconds)
     for attempt in range(max_retries):
         try:
             logger.info(f"Notifying evaluation API (attempt {attempt + 1}/{max_retries})...")
@@ -89,7 +89,6 @@ def notify_evaluation_api(
         except Exception as e:
             logger.error(f"Unexpected error on attempt {attempt + 1}: {e}")
         
-        # Exponential backoff (except on last attempt)
         if attempt < max_retries - 1:
             wait_time = 2 ** attempt
             logger.info(f"Retrying in {wait_time} seconds...")
